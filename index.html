@@ -1,0 +1,425 @@
+{% extends "base.html" %}
+{% block title %}Overview Dashboard{% endblock %}
+{% block page_title %}Operations Overview{% endblock %}
+
+{% block content %}
+<div class="page-intro">
+  <div>
+    <h2 style="margin:0;font-family:var(--font-serif);font-size:24px;font-weight:600;">
+      Multi-Store Stock Health
+    </h2>
+    <p>Real-time visibility across StyleLane warehouses, flagship boutiques, and automated SNS restock channels.</p>
+  </div>
+  <div class="page-actions">
+    <select id="dashScope" class="select filter-select" aria-label="Filter store scope">
+      <option value="ALL">All Locations</option>
+      {% for sid, s in stores_lookup.items() %}
+      <option value="{{ sid }}">{{ s.store_name }} ({{ s.store_code }})</option>
+      {% endfor %}
+    </select>
+    {% if current_user.role in ['admin', 'regional_manager', 'store_manager'] %}
+    <a href="{{ url_for('shipments_page') }}?new=1" class="btn btn-primary">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      New Restock Shipment
+    </a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="kpi-grid">
+  <div class="kpi-card accent">
+    <div class="kpi-top">
+      <span class="kpi-label">Total Units On Hand</span>
+      <span class="kpi-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/></svg></span>
+    </div>
+    <div class="kpi-value" id="kpiUnits">—</div>
+    <div class="kpi-foot" id="kpiUnitsSub">Loading locations…</div>
+  </div>
+  <div class="kpi-card sage">
+    <div class="kpi-top">
+      <span class="kpi-label">Retail Inventory Value</span>
+      <span class="kpi-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></span>
+    </div>
+    <div class="kpi-value" id="kpiValue">—</div>
+    <div class="kpi-foot" id="kpiValueSub">Across active SKUs</div>
+  </div>
+  <div class="kpi-card crimson">
+    <div class="kpi-top">
+      <span class="kpi-label">Low / Out of Stock</span>
+      <span class="kpi-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></span>
+    </div>
+    <div class="kpi-value" id="kpiRisk">—</div>
+    <div class="kpi-foot" id="kpiRiskSub">Automated alerts active</div>
+  </div>
+  <div class="kpi-card blue">
+    <div class="kpi-top">
+      <span class="kpi-label">Active Shipments</span>
+      <span class="kpi-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="4" width="14" height="12" rx="1.5"/><path d="M15 8h4l4 4v4h-8V8z"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="18" r="2.2"/></svg></span>
+    </div>
+    <div class="kpi-value" id="kpiShips">—</div>
+    <div class="kpi-foot" id="kpiShipsSub">Tracking in real time</div>
+  </div>
+</div>
+
+<div class="grid-asym">
+  <section class="card">
+    <div class="card-header">
+      <div>
+        <h3 class="card-title">Store Capacity &amp; Stock Health</h3>
+        <p class="card-subtitle">Unit utilization and alert counts per StyleLane location</p>
+      </div>
+      <a href="{{ url_for('stores_page') }}" class="helper-link" style="font-size:12.5px;">Manage stores →</a>
+    </div>
+    <div class="card-body" id="storeHealthList">
+      <div class="empty-state">Loading store metrics…</div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-header">
+      <div>
+        <h3 class="card-title">Inventory Value by Category</h3>
+        <p class="card-subtitle">Retail valuation distribution across apparel lines</p>
+      </div>
+    </div>
+    <div class="card-body" id="categoryChart">
+      <div class="empty-state">Loading categories…</div>
+    </div>
+  </section>
+</div>
+
+<div class="grid-asym">
+  <section class="card">
+    <div class="card-header">
+      <div>
+        <h3 class="card-title">Low-Stock Priority Queue</h3>
+        <p class="card-subtitle">SKUs at or below reorder threshold requiring replenishment</p>
+      </div>
+      <a href="{{ url_for('inventory_page') }}?status=low_stock" class="helper-link" style="font-size:12.5px;">View full inventory →</a>
+    </div>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Product</th>
+            <th>Store</th>
+            <th>Stock</th>
+            <th>Status</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="lowStockBody">
+          <tr><td colspan="5" class="empty-state">Loading priority items…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-header">
+      <div>
+        <h3 class="card-title">Recent SNS Alerts</h3>
+        <p class="card-subtitle">Automated restock, shipment &amp; access notifications</p>
+      </div>
+      <a href="{{ url_for('alerts_page') }}" class="helper-link" style="font-size:12.5px;">Open alert center →</a>
+    </div>
+    <div class="feed-list" id="recentAlertsFeed">
+      <div class="empty-state">Loading alerts…</div>
+    </div>
+  </section>
+</div>
+
+<section class="card">
+  <div class="card-header">
+    <div>
+      <h3 class="card-title">Recent Restock &amp; Transfer Shipments</h3>
+      <p class="card-subtitle">Live logistics pipeline from Newark Central DC to retail boutiques</p>
+    </div>
+    <a href="{{ url_for('shipments_page') }}" class="helper-link" style="font-size:12.5px;">All shipments →</a>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Shipment</th>
+          <th>Route</th>
+          <th>Carrier</th>
+          <th>Units</th>
+          <th>ETA</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody id="recentShipmentsBody">
+        <tr><td colspan="6" class="empty-state">Loading shipments…</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- Quick Restock Shipment Modal -->
+<div class="modal-backdrop" id="quickRestockModal">
+  <div class="modal-dialog">
+    <div class="modal-header">
+      <h3 class="modal-title">Quick Restock Shipment</h3>
+      <button class="modal-close" data-close-modal>&times;</button>
+    </div>
+    <form id="quickRestockForm">
+      <div class="modal-body">
+        <input type="hidden" id="qrStoreId">
+        <input type="hidden" id="qrSku">
+        <div class="alert-banner info" id="qrSummary" style="margin-bottom:14px;"></div>
+        <div class="form-grid">
+          <div class="form-group">
+            <label class="form-label" for="qrSource">Source Warehouse / Store</label>
+            <select class="select" id="qrSource">
+              {% for sid, s in stores_lookup.items() %}
+              <option value="{{ sid }}" {% if s.store_type == 'Warehouse' %}selected{% endif %}>{{ s.store_name }}</option>
+              {% endfor %}
+              <option value="EXTERNAL">External Supplier</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="qrQty">Restock Quantity</label>
+            <input class="input" type="number" id="qrQty" min="1" value="20" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="qrCarrier">Carrier</label>
+            <select class="select" id="qrCarrier">
+              {% for c in carriers %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="qrEta">Estimated Arrival</label>
+            <input class="input" type="date" id="qrEta" required>
+          </div>
+          <div class="form-group full">
+            <label class="form-label" for="qrNotes">Dispatch Notes</label>
+            <input class="input" type="text" id="qrNotes" placeholder="Priority shelf replenishment">
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="qrSubmit">Dispatch Shipment &amp; Alert</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function() {
+  const scopeSelect = document.getElementById("dashScope");
+  const canCreateShipment = ["admin", "regional_manager", "store_manager"].includes(window.APP_USER?.role);
+
+  const etaDefault = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
+  document.getElementById("qrEta").value = etaDefault;
+
+  async function loadDashboard() {
+    const scope = scopeSelect.value;
+    try {
+      const data = await SL.api(`/api/dashboard?store_id=${encodeURIComponent(scope)}`);
+      const k = data.kpis;
+      document.getElementById("kpiUnits").textContent = SL.fmtNum(k.total_units);
+      document.getElementById("kpiUnitsSub").textContent = `${k.store_count} locations · ${k.sku_count} active SKUs`;
+      document.getElementById("kpiValue").textContent = SL.money(k.total_retail_value);
+      document.getElementById("kpiValueSub").textContent = `${SL.fmtNum(k.healthy_count)} healthy store-SKU rows`;
+      document.getElementById("kpiRisk").textContent = SL.fmtNum(k.at_risk_count);
+      document.getElementById("kpiRiskSub").textContent = `${k.out_of_stock_count} out of stock · ${k.low_stock_count} low`;
+      document.getElementById("kpiShips").textContent = SL.fmtNum(k.active_shipments);
+      document.getElementById("kpiShipsSub").textContent = k.delayed_shipments > 0
+        ? `${k.delayed_shipments} delayed · ${k.open_alerts} open alerts`
+        : `${k.open_alerts} open SNS alerts`;
+
+      renderStoreHealth(data.store_health);
+      renderCategories(data.category_breakdown);
+      renderLowStock(data.low_stock_queue);
+      renderAlerts(data.recent_alerts);
+      renderShipments(data.recent_shipments);
+      SL.refreshAlertBadge();
+    } catch (err) {
+      SL.toast(err.message, "error");
+    }
+  }
+
+  function renderStoreHealth(stores) {
+    const el = document.getElementById("storeHealthList");
+    if (!stores.length) {
+      el.innerHTML = `<div class="empty-state">No store data available.</div>`;
+      return;
+    }
+    el.innerHTML = `<div style="display:flex;flex-direction:column;gap:14px;">` + stores.map((s) => {
+      const barClass = s.utilization_pct > 88 ? "amber" : (s.out_of_stock > 0 ? "accent" : "");
+      return `
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:5px;">
+            <div>
+              <strong style="font-size:13.5px;">${SL.esc(s.store_name)}</strong>
+              <span class="cell-sub" style="margin-left:6px;">${SL.esc(s.store_type)} · ${SL.esc(s.city)}</span>
+            </div>
+            <div class="tabular" style="font-size:12.5px;font-weight:600;">
+              ${SL.fmtNum(s.units)} / ${SL.fmtNum(s.capacity_units)} units (${s.utilization_pct}%)
+            </div>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill ${barClass}" style="width:${s.utilization_pct}%"></div>
+          </div>
+          <div style="display:flex;gap:10px;margin-top:6px;font-size:11.5px;color:var(--ink-muted);">
+            <span style="color:var(--sage);font-weight:600;">${s.healthy} healthy</span>
+            ${s.low_stock ? `<span style="color:var(--amber);font-weight:600;">${s.low_stock} low</span>` : ""}
+            ${s.out_of_stock ? `<span style="color:var(--crimson);font-weight:600;">${s.out_of_stock} out of stock</span>` : ""}
+            <span style="margin-left:auto;">${SL.money(s.retail_value)} retail</span>
+          </div>
+        </div>
+      `;
+    }).join("") + `</div>`;
+  }
+
+  function renderCategories(cats) {
+    const el = document.getElementById("categoryChart");
+    if (!cats.length) {
+      el.innerHTML = `<div class="empty-state">No categories yet.</div>`;
+      return;
+    }
+    const maxVal = Math.max(...cats.map((c) => c.retail_value), 1);
+    const palette = ["accent", "blue", "", "amber", "accent", "blue"];
+    el.innerHTML = `<div style="display:flex;flex-direction:column;gap:13px;">` + cats.map((c, idx) => {
+      const pct = Math.max(4, Math.round((c.retail_value / maxVal) * 100));
+      return `
+        <div>
+          <div style="display:flex;justify-content:space-between;margin-bottom:5px;font-size:12.5px;">
+            <span style="font-weight:600;">${SL.esc(c.category)}</span>
+            <span class="tabular" style="color:var(--ink-muted);">
+              <strong style="color:var(--ink);">${SL.money(c.retail_value)}</strong> · ${SL.fmtNum(c.units)} units
+            </span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill ${palette[idx % palette.length]}" style="width:${pct}%"></div>
+          </div>
+        </div>
+      `;
+    }).join("") + `</div>`;
+  }
+
+  function renderLowStock(rows) {
+    const tbody = document.getElementById("lowStockBody");
+    if (!rows.length) {
+      tbody.innerHTML = `<tr><td colspan="5" class="empty-state"><h3>All shelves stocked!</h3>No SKUs are currently below reorder threshold.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = rows.map((r) => `
+      <tr>
+        <td>
+          <div class="cell-main">${SL.esc(r.product_name)}</div>
+          <div class="cell-sub"><span class="sku-code">${SL.esc(r.sku)}</span> · ${SL.esc(r.color)} / ${SL.esc(r.size)}</div>
+        </td>
+        <td>
+          <div class="cell-main">${SL.esc(r.store_name)}</div>
+          <div class="cell-sub">Aisle ${SL.esc(r.aisle_location || "—")}</div>
+        </td>
+        <td class="tabular">
+          <strong style="color:${r.quantity === 0 ? 'var(--crimson)' : 'var(--amber)'}">${r.quantity}</strong>
+          <span class="cell-sub">/ min ${r.reorder_level}</span>
+        </td>
+        <td><span class="badge badge-${SL.esc(r.stock_status)}">${SL.statusLabel(r.stock_status)}</span></td>
+        <td>
+          ${canCreateShipment && (window.APP_USER.assigned_store_id === "ALL" || window.APP_USER.assigned_store_id === r.store_id)
+            ? `<button class="btn btn-sm btn-secondary js-restock" data-store="${SL.esc(r.store_id)}" data-storename="${SL.esc(r.store_name)}" data-sku="${SL.esc(r.sku)}" data-name="${SL.esc(r.product_name)}" data-qty="${r.quantity}" data-max="${r.max_level}">Restock</button>`
+            : `<a href="/inventory?store_id=${encodeURIComponent(r.store_id)}" class="helper-link" style="font-size:12px;">Inspect</a>`
+          }
+        </td>
+      </tr>
+    `).join("");
+
+    tbody.querySelectorAll(".js-restock").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const d = btn.dataset;
+        document.getElementById("qrStoreId").value = d.store;
+        document.getElementById("qrSku").value = d.sku;
+        const suggested = Math.max(10, Number(d.max || 30) - Number(d.qty || 0));
+        document.getElementById("qrQty").value = suggested;
+        document.getElementById("qrSummary").textContent =
+          `Restocking ${d.name} (${d.sku}) to ${d.storename}. Current on-hand: ${d.qty} units.`;
+        SL.openModal("quickRestockModal");
+      });
+    });
+  }
+
+  function renderAlerts(alerts) {
+    const el = document.getElementById("recentAlertsFeed");
+    if (!alerts.length) {
+      el.innerHTML = `<div class="empty-state">No SNS alerts dispatched yet.</div>`;
+      return;
+    }
+    el.innerHTML = alerts.map((a) => `
+      <div class="feed-item">
+        <span class="feed-dot ${SL.esc(a.severity)}"></span>
+        <div class="feed-body">
+          <div class="feed-title">${SL.esc(a.subject)}</div>
+          <div class="feed-desc">${SL.esc(a.message)}</div>
+          <div class="feed-meta">
+            <span class="badge badge-${SL.statusClass(a.sns_status)}">SNS: ${SL.esc(a.sns_status)}</span>
+            <span>${SL.fmtDate(a.created_at)}</span>
+            ${a.resolved ? `<span style="color:var(--sage);font-weight:600;">Resolved</span>` : `<span style="color:var(--crimson);font-weight:600;">Open</span>`}
+          </div>
+        </div>
+      </div>
+    `).join("");
+  }
+
+  function renderShipments(ships) {
+    const tbody = document.getElementById("recentShipmentsBody");
+    if (!ships.length) {
+      tbody.innerHTML = `<tr><td colspan="6" class="empty-state">No shipments recorded yet.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = ships.map((s) => `
+      <tr>
+        <td>
+          <div class="cell-main">${SL.esc(s.shipment_id)}</div>
+          <div class="cell-sub">${SL.esc(s.tracking_number)}</div>
+        </td>
+        <td>
+          <span class="cell-main">${SL.esc(s.source_store_name)}</span>
+          <span style="color:var(--ink-muted);margin:0 5px;">→</span>
+          <span class="cell-main">${SL.esc(s.destination_store_name)}</span>
+        </td>
+        <td>${SL.esc(s.carrier)}</td>
+        <td class="tabular">${SL.fmtNum(s.total_units)} units (${s.item_count} SKUs)</td>
+        <td class="tabular">${SL.esc(s.eta || "—")}</td>
+        <td><span class="badge badge-${SL.statusClass(s.status)}">${SL.esc(s.status)}</span></td>
+      </tr>
+    `).join("");
+  }
+
+  document.getElementById("quickRestockForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById("qrSubmit");
+    btn.disabled = true;
+    try {
+      const payload = {
+        source_store_id: document.getElementById("qrSource").value,
+        destination_store_id: document.getElementById("qrStoreId").value,
+        carrier: document.getElementById("qrCarrier").value,
+        eta: document.getElementById("qrEta").value,
+        notes: document.getElementById("qrNotes").value.trim(),
+        items: [{ sku: document.getElementById("qrSku").value, quantity: Number(document.getElementById("qrQty").value) }],
+        status: "In Transit",
+      };
+      const res = await SL.api("/api/shipments", { method: "POST", body: JSON.stringify(payload) });
+      SL.closeModal("quickRestockModal");
+      SL.toast(`Shipment ${res.shipment.shipment_id} created & SNS alert dispatched (${res.alert.sns_status}).`, "success");
+      loadDashboard();
+    } catch (err) {
+      SL.toast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  scopeSelect.addEventListener("change", loadDashboard);
+  loadDashboard();
+})();
+</script>
+{% endblock %}

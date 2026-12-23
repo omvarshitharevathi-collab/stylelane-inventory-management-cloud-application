@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sign In · StyleLane Inventory Cloud</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='images/logo.svg') }}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <div class="login-page">
+    <section class="login-hero">
+      <img class="login-hero-img" src="{{ url_for('static', filename='images/stylelane-hero.jpg') }}" alt="StyleLane boutique interior" onerror="this.style.display='none'">
+      <div class="login-hero-overlay"></div>
+
+      <div class="login-hero-content" style="display:flex;align-items:center;gap:12px;">
+        <img src="{{ url_for('static', filename='images/logo.svg') }}" alt="StyleLane" style="width:40px;height:40px;border-radius:10px;">
+        <div>
+          <div style="font-family:var(--font-serif);font-size:22px;font-weight:600;line-height:1.1;">StyleLane</div>
+          <div style="font-size:10.5px;letter-spacing:0.16em;text-transform:uppercase;color:#d6cec4;">Inventory Management Cloud</div>
+        </div>
+      </div>
+
+      <div class="login-hero-content">
+        <h1 class="login-headline">Every rack visible. Every restock automatic.</h1>
+        <p class="login-sub">
+          Centralized multi-store fashion inventory powered by Amazon DynamoDB, automated Amazon SNS restock alerts, shipment reconciliation, and role-based IAM governance.
+        </p>
+        <div class="login-features">
+          <span class="login-chip">Amazon DynamoDB</span>
+          <span class="login-chip">Amazon SNS Alerts</span>
+          <span class="login-chip">AWS IAM RBAC</span>
+          <span class="login-chip">Amazon EC2 Ready</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="login-panel">
+      <div class="login-card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:18px;">
+          <div>
+            <h2 style="margin:0;font-family:var(--font-serif);font-size:26px;font-weight:600;">Welcome back</h2>
+            <p style="margin:3px 0 0;color:var(--ink-muted);font-size:13px;">Sign in to access your store operations console</p>
+          </div>
+          <span class="mode-pill {{ app_mode }}" style="flex-shrink:0;">
+            <span class="status-dot {{ 'live' if app_mode == 'aws' else 'demo' }}"></span>
+            {{ 'AWS Live' if app_mode == 'aws' else 'Demo Mode' }}
+          </span>
+        </div>
+
+        <div id="loginError" class="alert-banner error" style="display:none;margin-bottom:14px;"></div>
+
+        <form id="loginForm" style="display:flex;flex-direction:column;gap:14px;">
+          <div class="form-group">
+            <label class="form-label" for="email">Work Email</label>
+            <input class="input" id="email" name="email" type="email" required placeholder="name@stylelane.io" autocomplete="username">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="password">Password</label>
+            <input class="input" id="password" name="password" type="password" required placeholder="Enter your password" autocomplete="current-password">
+          </div>
+          <button type="submit" class="btn btn-primary" id="loginSubmit" style="width:100%;padding:11px 16px;margin-top:4px;">
+            Sign In to StyleLane
+          </button>
+        </form>
+
+        <div style="margin-top:24px;padding-top:18px;border-top:1px solid var(--border);">
+          <div style="font-size:11.5px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:var(--ink-muted);">
+            Quick-Fill Demo Roles
+          </div>
+          <div class="demo-grid">
+            {% for acc in demo_accounts %}
+            <button type="button" class="demo-role-btn" data-email="{{ acc.email }}" data-pass="{{ acc.hint }}">
+              <strong>{{ acc.label }}</strong>
+              <span>{{ acc.scope }} · {{ acc.email.split('@')[0] }}</span>
+            </button>
+            {% endfor %}
+          </div>
+          <p style="margin:12px 0 0;font-size:11.5px;color:var(--ink-muted);line-height:1.4;">
+            All credentials are validated server-side against salted password hashes. AWS keys are never stored in code or frontend assets.
+          </p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const form = document.getElementById("loginForm");
+    const errBox = document.getElementById("loginError");
+    const submitBtn = document.getElementById("loginSubmit");
+    const emailEl = document.getElementById("email");
+    const passEl = document.getElementById("password");
+
+    document.querySelectorAll(".demo-role-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        emailEl.value = btn.dataset.email;
+        passEl.value = btn.dataset.pass;
+        errBox.style.display = "none";
+      });
+    });
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      errBox.style.display = "none";
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Signing in…";
+      try {
+        const res = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: emailEl.value.trim(), password: passEl.value }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || "Sign in failed.");
+        }
+        window.location.href = data.redirect || "/dashboard";
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.style.display = "flex";
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Sign In to StyleLane";
+      }
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,273 @@
+{% extends "base.html" %}
+{% block title %}SNS Alerts{% endblock %}
+{% block page_title %}Amazon SNS Alert Center{% endblock %}
+
+{% block content %}
+<div class="page-intro">
+  <div>
+    <h2 style="margin:0;font-family:var(--font-serif);font-size:24px;font-weight:600;">
+      Automated Restock &amp; Shipment Alerts
+    </h2>
+    <p>Every stock threshold breach, shipment transition, and RBAC change publishes to Amazon SNS (or simulates locally in demo mode).</p>
+  </div>
+</div>
+
+<div class="kpi-grid">
+  <div class="kpi-card crimson"><span class="kpi-label">Open Critical Alerts</span><div class="kpi-value" id="alCritical">—</div></div>
+  <div class="kpi-card amber"><span class="kpi-label">Total Open Alerts</span><div class="kpi-value" id="alOpen">—</div></div>
+  <div class="kpi-card sage"><span class="kpi-label">SNS Published / Simulated</span><div class="kpi-value" id="alDispatched">—</div></div>
+  <div class="kpi-card blue"><span class="kpi-label">Total Logged Events</span><div class="kpi-value" id="alTotal">—</div></div>
+</div>
+
+<div class="grid-asym">
+  <section class="card">
+    <div class="filter-bar">
+      <div class="search-box">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input class="input" id="alSearch" type="search" placeholder="Search subject, SKU, event type…">
+      </div>
+      <select class="select filter-select" id="alSeverity">
+        <option value="ALL">All Severities</option>
+        <option value="critical">Critical</option>
+        <option value="warning">Warning</option>
+        <option value="info">Info</option>
+      </select>
+      <select class="select filter-select" id="alResolved">
+        <option value="ALL">Open &amp; Resolved</option>
+        <option value="false">Open Only</option>
+        <option value="true">Resolved Only</option>
+      </select>
+    </div>
+
+    <div class="feed-list" id="alertsFeed">
+      <div class="empty-state">Loading SNS alert history…</div>
+    </div>
+  </section>
+
+  <div style="display:flex;flex-direction:column;gap:18px;">
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h3 class="card-title">Amazon SNS Topic Status</h3>
+          <p class="card-subtitle">Active notification channel configuration</p>
+        </div>
+        <span class="badge badge-{{ 'published' if app_mode == 'aws' else 'simulated' }}">
+          {{ 'AWS Live SNS' if app_mode == 'aws' else 'Local Simulation' }}
+        </span>
+      </div>
+      <div class="card-body" id="snsStatusCard">
+        <div class="cell-sub">Loading SNS configuration…</div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h3 class="card-title">Dispatch Test SNS Notification</h3>
+          <p class="card-subtitle">Verify automated alerting end-to-end</p>
+        </div>
+      </div>
+      <div class="card-body">
+        {% if current_user.role in ['admin', 'regional_manager'] %}
+        <form id="testSnsForm" style="display:flex;flex-direction:column;gap:12px;">
+          <div class="form-group">
+            <label class="form-label" for="snsSubj">Subject</label>
+            <input class="input" id="snsSubj" value="[TEST] StyleLane Restock Channel Verification" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="snsSev">Severity</label>
+            <select class="select" id="snsSev">
+              <option value="info">Info</option>
+              <option value="warning">Warning</option>
+              <option value="critical">Critical</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="snsMsg">Message Body</label>
+            <textarea class="textarea" id="snsMsg" rows="3" required>Automated SNS notification test from StyleLane Inventory Cloud Console. Confirm email/SMS subscribers receive this alert.</textarea>
+          </div>
+          <button type="submit" class="btn btn-primary" id="snsTestBtn">Publish Test Notification</button>
+        </form>
+        <div id="snsResultWrap" style="margin-top:14px;display:none;">
+          <div class="cell-sub" style="margin-bottom:5px;font-weight:700;">Last Dispatch Response</div>
+          <pre class="code-block" id="snsResultJson"></pre>
+        </div>
+        {% else %}
+        <div class="alert-banner info" style="margin:0;">
+          Test SNS notification dispatch is restricted to Administrators and Regional Managers.
+        </div>
+        {% endif %}
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function() {
+  const user = window.APP_USER || {};
+  const canResolve = ["admin", "regional_manager", "store_manager"].includes(user.role);
+  const canReopen = ["admin", "regional_manager"].includes(user.role);
+
+  async function loadSnsStatus() {
+    try {
+      const s = await SL.api("/api/sns/status");
+      document.getElementById("snsStatusCard").innerHTML = `
+        <div style="display:flex;flex-direction:column;gap:9px;font-size:12.5px;">
+          <div><div class="cell-sub">Region</div><strong>${SL.esc(s.region)}</strong></div>
+          <div><div class="cell-sub">SNS Topic ARN</div><code style="font-size:11.5px;word-break:break-all;background:var(--surface-muted);padding:3px 6px;border-radius:4px;display:inline-block;">${SL.esc(s.topic_arn)}</code></div>
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding-top:6px;">
+            <div style="background:var(--sage-soft);padding:8px;border-radius:7px;text-align:center;">
+              <div style="font-weight:700;font-size:16px;color:var(--sage);">${s.published_count}</div>
+              <div style="font-size:10.5px;color:var(--sage);">Published</div>
+            </div>
+            <div style="background:var(--amber-soft);padding:8px;border-radius:7px;text-align:center;">
+              <div style="font-weight:700;font-size:16px;color:var(--amber);">${s.simulated_count}</div>
+              <div style="font-size:10.5px;color:var(--amber);">Simulated</div>
+            </div>
+            <div style="background:var(--crimson-soft);padding:8px;border-radius:7px;text-align:center;">
+              <div style="font-weight:700;font-size:16px;color:var(--crimson);">${s.failed_count}</div>
+              <div style="font-size:10.5px;color:var(--crimson);">Failed</div>
+            </div>
+          </div>
+          <p class="form-hint" style="margin:2px 0 0;">
+            ${s.mode === "aws"
+              ? "Live Boto3 SNS publishing active via IAM instance profile."
+              : "Set DATA_MODE=aws and SNS_TOPIC_ARN on EC2 with an IAM role permitting sns:Publish to deliver live emails/SMS."}
+          </p>
+        </div>
+      `;
+    } catch (err) {
+      SL.toast(err.message, "error");
+    }
+  }
+
+  async function loadAlerts() {
+    const p = new URLSearchParams();
+    const sev = document.getElementById("alSeverity").value;
+    const res = document.getElementById("alResolved").value;
+    const q = document.getElementById("alSearch").value.trim();
+    if (sev !== "ALL") p.set("severity", sev);
+    if (res !== "ALL") p.set("resolved", res);
+    if (q) p.set("q", q);
+
+    try {
+      const data = await SL.api(`/api/alerts?${p.toString()}`);
+      const sm = data.summary;
+      document.getElementById("alCritical").textContent = sm.critical_open;
+      document.getElementById("alOpen").textContent = sm.open;
+      document.getElementById("alDispatched").textContent = sm.sns_published + sm.sns_simulated;
+      document.getElementById("alTotal").textContent = sm.total;
+
+      const feed = document.getElementById("alertsFeed");
+      if (!data.alerts.length) {
+        feed.innerHTML = `<div class="empty-state"><h3>No matching alerts</h3>Your filter returned zero SNS notifications.</div>`;
+        return;
+      }
+
+      feed.innerHTML = data.alerts.map((a) => {
+        const allowAct = canResolve && (!a.store_id || user.role !== "store_manager" || user.assigned_store_id === a.store_id);
+        return `
+          <div class="feed-item">
+            <span class="feed-dot ${SL.esc(a.severity)}"></span>
+            <div class="feed-body">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
+                <div class="feed-title">${SL.esc(a.subject)}</div>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <span class="badge badge-${SL.esc(a.severity)}">${SL.esc(a.severity)}</span>
+                  <span class="badge badge-${SL.statusClass(a.sns_status)}">SNS: ${SL.esc(a.sns_status)}</span>
+                </div>
+              </div>
+              <div class="feed-desc">${SL.esc(a.message)}</div>
+              <div class="feed-meta">
+                <span><strong>Event:</strong> ${SL.esc(a.event_type)}</span>
+                <span><strong>Store:</strong> ${SL.esc(a.store_name)}</span>
+                ${a.sns_message_id ? `<span class="sku-code" style="font-size:10.5px;">ID: ${SL.esc(a.sns_message_id)}</span>` : ""}
+                <span>${SL.fmtDate(a.created_at)}</span>
+                ${a.resolved
+                  ? `<span style="color:var(--sage);font-weight:600;">Resolved by ${SL.esc(a.resolved_by || "system")}</span>`
+                  : `<span style="color:var(--crimson);font-weight:600;">Open</span>`}
+                <span style="margin-left:auto;display:flex;gap:6px;">
+                  ${!a.resolved && allowAct ? `<button class="btn btn-xs btn-secondary js-resolve" data-id="${SL.esc(a.alert_id)}">Resolve</button>` : ""}
+                  ${a.resolved && canReopen ? `<button class="btn btn-xs btn-ghost js-reopen" data-id="${SL.esc(a.alert_id)}">Reopen</button>` : ""}
+                </span>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      feed.querySelectorAll(".js-resolve").forEach((b) => b.addEventListener("click", async () => {
+        try {
+          await SL.api(`/api/alerts/${encodeURIComponent(b.dataset.id)}/resolve`, { method: "POST" });
+          SL.toast("Alert marked as resolved.", "success");
+          SL.refreshAlertBadge();
+          loadAlerts();
+        } catch (err) {
+          SL.toast(err.message, "error");
+        }
+      }));
+
+      feed.querySelectorAll(".js-reopen").forEach((b) => b.addEventListener("click", async () => {
+        try {
+          await SL.api(`/api/alerts/${encodeURIComponent(b.dataset.id)}/reopen`, { method: "POST" });
+          SL.toast("Alert reopened.", "info");
+          SL.refreshAlertBadge();
+          loadAlerts();
+        } catch (err) {
+          SL.toast(err.message, "error");
+        }
+      }));
+    } catch (err) {
+      SL.toast(err.message, "error");
+    }
+  }
+
+  const testForm = document.getElementById("testSnsForm");
+  if (testForm) {
+    testForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("snsTestBtn");
+      btn.disabled = true;
+      btn.textContent = "Dispatching…";
+      try {
+        const res = await SL.api("/api/alerts/test-sns", {
+          method: "POST",
+          body: JSON.stringify({
+            subject: document.getElementById("snsSubj").value.trim(),
+            severity: document.getElementById("snsSev").value,
+            message: document.getElementById("snsMsg").value.trim(),
+          }),
+        });
+        document.getElementById("snsResultWrap").style.display = "block";
+        document.getElementById("snsResultJson").textContent = JSON.stringify({
+          mode: res.mode,
+          sns_status: res.alert.sns_status,
+          sns_message_id: res.alert.sns_message_id,
+          alert_id: res.alert.alert_id,
+          subject: res.alert.subject,
+          created_at: res.alert.created_at,
+        }, null, 2);
+        SL.toast(`Test alert dispatched (${res.alert.sns_status}).`, "success");
+        SL.refreshAlertBadge();
+        loadSnsStatus();
+        loadAlerts();
+      } catch (err) {
+        SL.toast(err.message, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Publish Test Notification";
+      }
+    });
+  }
+
+  document.getElementById("alSeverity").addEventListener("change", loadAlerts);
+  document.getElementById("alResolved").addEventListener("change", loadAlerts);
+  document.getElementById("alSearch").addEventListener("input", SL.debounce(loadAlerts, 240));
+
+  loadSnsStatus();
+  loadAlerts();
+})();
+</script>
+{% endblock %}

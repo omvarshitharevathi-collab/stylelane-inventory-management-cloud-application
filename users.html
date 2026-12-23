@@ -1,0 +1,401 @@
+{% extends "base.html" %}
+{% block title %}Roles &amp; Audit{% endblock %}
+{% block page_title %}Role Administration &amp; Audit{% endblock %}
+
+{% block content %}
+<div class="page-intro">
+  <div>
+    <h2 style="margin:0;font-family:var(--font-serif);font-size:24px;font-weight:600;">
+      Centralized RBAC &amp; Security Audit Trail
+    </h2>
+    <p>Govern store manager scopes, enforce least-privilege application access, and review every privileged change.</p>
+  </div>
+  {% if current_user.role == 'admin' %}
+  <div class="page-actions">
+    <button class="btn btn-primary" id="openNewUserBtn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      Provision User
+    </button>
+  </div>
+  {% endif %}
+</div>
+
+{% if not can_view_users %}
+<div class="alert-banner warning">
+  Your current role (<strong>{{ role_meta.get(current_user.role, {}).get('label', current_user.role) }}</strong>) has read-only visibility into the Permission Matrix below. User administration and audit logs require Admin or Regional Manager privileges.
+</div>
+{% endif %}
+
+{% if can_view_users %}
+<div class="tab-bar">
+  <button type="button" class="tab-pill active" id="tabUsersBtn">User Directory</button>
+  <button type="button" class="tab-pill" id="tabAuditBtn">Security Audit Log</button>
+  <button type="button" class="tab-pill" id="tabMatrixBtn">Role Permission Matrix</button>
+</div>
+
+<section class="card" id="usersCard">
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>User</th>
+          <th>Role</th>
+          <th>Assigned Store Scope</th>
+          <th>Status</th>
+          <th>Last Login</th>
+          {% if current_user.role == 'admin' %}<th style="text-align:right;">Actions</th>{% endif %}
+        </tr>
+      </thead>
+      <tbody id="usersBody">
+        <tr><td colspan="6" class="empty-state">Loading user directory…</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card" id="auditCard" style="display:none;">
+  <div class="card-header">
+    <div>
+      <h3 class="card-title">Security &amp; Inventory Audit Log</h3>
+      <p class="card-subtitle">Immutable trail of logins, stock adjustments, shipments, SNS dispatches, and role edits</p>
+    </div>
+    <button class="btn btn-sm btn-secondary" id="refreshAuditBtn">Refresh</button>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Timestamp</th>
+          <th>Actor</th>
+          <th>Action</th>
+          <th>Resource</th>
+          <th>Details</th>
+        </tr>
+      </thead>
+      <tbody id="auditBody">
+        <tr><td colspan="5" class="empty-state">Loading audit logs…</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
+<section class="card" id="matrixCard" {% if can_view_users %}style="display:none;"{% endif %}>
+  <div class="card-header">
+    <div>
+      <h3 class="card-title">Application Role Permission Matrix</h3>
+      <p class="card-subtitle">Server-side RBAC enforced on every Flask endpoint alongside AWS IAM Instance Profile least-privilege</p>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Capability</th>
+          <th style="text-align:center;">Admin</th>
+          <th style="text-align:center;">Regional Manager</th>
+          <th style="text-align:center;">Store Manager</th>
+          <th style="text-align:center;">Inventory Clerk</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in permission_matrix %}
+        <tr>
+          <td class="cell-main">{{ row.capability }}</td>
+          {% for key in ['admin', 'regional_manager', 'store_manager', 'clerk'] %}
+            {% set v = row[key] %}
+            <td style="text-align:center;">
+              {% if v == True %}<span class="check-yes">✓</span>
+              {% elif v == False %}<span class="check-no">—</span>
+              {% else %}<span class="check-scoped">{{ v }}</span>{% endif %}
+            </td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- Provision / Edit User Modal -->
+<div class="modal-backdrop" id="userModal">
+  <div class="modal-dialog">
+    <div class="modal-header">
+      <h3 class="modal-title" id="userModalTitle">Provision User</h3>
+      <button class="modal-close" data-close-modal>&times;</button>
+    </div>
+    <form id="userForm">
+      <div class="modal-body">
+        <input type="hidden" id="uEditId">
+        <div class="form-grid">
+          <div class="form-group full">
+            <label class="form-label" for="uName">Full Name *</label>
+            <input class="input" id="uName" required placeholder="Sofia Patel">
+          </div>
+          <div class="form-group full">
+            <label class="form-label" for="uEmail">Work Email *</label>
+            <input class="input" type="email" id="uEmail" required placeholder="sofia.patel@stylelane.io">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="uRole">Role *</label>
+            <select class="select" id="uRole">
+              <option value="clerk">Inventory Clerk</option>
+              <option value="store_manager">Store Manager</option>
+              <option value="regional_manager">Regional Manager</option>
+              <option value="admin">Admin</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="uStore">Store Scope *</label>
+            <select class="select" id="uStore">
+              <option value="ALL">All Stores (Regional/Admin)</option>
+              {% for sid, s in stores_lookup.items() %}
+              <option value="{{ sid }}">{{ s.store_name }} ({{ s.store_code }})</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-group" id="uPassGroup">
+            <label class="form-label" for="uPass">Initial Password *</label>
+            <input class="input" type="password" id="uPass" minlength="8" placeholder="Min 8 characters">
+          </div>
+          <div class="form-group" id="uStatusGroup" style="display:none;">
+            <label class="form-label" for="uStatus">Account Status</label>
+            <select class="select" id="uStatus">
+              <option value="active">Active</option>
+              <option value="inactive">Inactive</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="uSubmit">Save User</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Reset Password Modal -->
+<div class="modal-backdrop" id="resetPwModal">
+  <div class="modal-dialog">
+    <div class="modal-header">
+      <h3 class="modal-title">Reset User Password</h3>
+      <button class="modal-close" data-close-modal>&times;</button>
+    </div>
+    <form id="resetPwForm">
+      <div class="modal-body">
+        <input type="hidden" id="rpUserId">
+        <div class="alert-banner info" id="rpInfo" style="margin-bottom:14px;"></div>
+        <div class="form-group">
+          <label class="form-label" for="rpPassword">New Password *</label>
+          <input class="input" type="password" id="rpPassword" minlength="8" required placeholder="At least 8 characters">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal>Cancel</button>
+        <button type="submit" class="btn btn-primary">Update Password</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function() {
+  const canView = {{ 'true' if can_view_users else 'false' }};
+  if (!canView) return;
+
+  const isAdmin = window.APP_USER?.role === "admin";
+  const myId = window.APP_USER?.user_id;
+
+  const tabUsers = document.getElementById("tabUsersBtn");
+  const tabAudit = document.getElementById("tabAuditBtn");
+  const tabMatrix = document.getElementById("tabMatrixBtn");
+  const usersCard = document.getElementById("usersCard");
+  const auditCard = document.getElementById("auditCard");
+  const matrixCard = document.getElementById("matrixCard");
+
+  function setTab(which) {
+    [tabUsers, tabAudit, tabMatrix].forEach((b) => b.classList.remove("active"));
+    usersCard.style.display = "none";
+    auditCard.style.display = "none";
+    matrixCard.style.display = "none";
+    if (which === "users") { tabUsers.classList.add("active"); usersCard.style.display = "block"; loadUsers(); }
+    if (which === "audit") { tabAudit.classList.add("active"); auditCard.style.display = "block"; loadAudit(); }
+    if (which === "matrix") { tabMatrix.classList.add("active"); matrixCard.style.display = "block"; }
+  }
+  tabUsers.addEventListener("click", () => setTab("users"));
+  tabAudit.addEventListener("click", () => setTab("audit"));
+  tabMatrix.addEventListener("click", () => setTab("matrix"));
+
+  function syncRoleScope() {
+    const role = document.getElementById("uRole").value;
+    const st = document.getElementById("uStore");
+    if (role === "admin" || role === "regional_manager") {
+      st.value = "ALL";
+      st.disabled = true;
+    } else {
+      st.disabled = false;
+      if (st.value === "ALL" && st.options.length > 1) st.selectedIndex = 1;
+    }
+  }
+  document.getElementById("uRole").addEventListener("change", syncRoleScope);
+
+  async function loadUsers() {
+    try {
+      const data = await SL.api("/api/users");
+      const tbody = document.getElementById("usersBody");
+      tbody.innerHTML = data.users.map((u) => `
+        <tr>
+          <td>
+            <div style="display:flex;align-items:center;gap:10px;">
+              <span class="avatar-circle" style="width:30px;height:30px;font-size:12px;">${SL.esc(u.full_name[0])}</span>
+              <div>
+                <div class="cell-main">${SL.esc(u.full_name)} ${u.user_id === myId ? `<span class="badge badge-neutral" style="font-size:10px;">You</span>` : ""}</div>
+                <div class="cell-sub">${SL.esc(u.email)}</div>
+              </div>
+            </div>
+          </td>
+          <td><span class="badge badge-role-${SL.esc(u.role)}">${SL.esc(u.role_label)}</span></td>
+          <td>${SL.esc(u.assigned_store_name)}</td>
+          <td><span class="badge badge-${SL.esc(u.status)}">${SL.esc(u.status)}</span></td>
+          <td class="cell-sub tabular">${SL.fmtDate(u.last_login)}</td>
+          ${isAdmin ? `
+            <td style="text-align:right;white-space:nowrap;">
+              <button class="btn btn-xs btn-secondary js-edit" data-user='${SL.esc(JSON.stringify(u))}'>Edit Role</button>
+              <button class="btn btn-xs btn-ghost js-pw" data-id="${SL.esc(u.user_id)}" data-email="${SL.esc(u.email)}">Reset PW</button>
+              ${u.user_id !== myId ? `<button class="btn btn-xs btn-ghost js-del" style="color:var(--crimson);" data-id="${SL.esc(u.user_id)}" data-email="${SL.esc(u.email)}">Del</button>` : ""}
+            </td>
+          ` : ""}
+        </tr>
+      `).join("");
+
+      if (isAdmin) {
+        tbody.querySelectorAll(".js-edit").forEach((b) => b.addEventListener("click", () => {
+          const u = JSON.parse(b.dataset.user);
+          document.getElementById("userModalTitle").textContent = "Edit User & Role";
+          document.getElementById("uEditId").value = u.user_id;
+          document.getElementById("uName").value = u.full_name;
+          document.getElementById("uEmail").value = u.email;
+          document.getElementById("uEmail").disabled = true;
+          document.getElementById("uRole").value = u.role;
+          document.getElementById("uStore").value = u.assigned_store_id;
+          document.getElementById("uStatus").value = u.status;
+          document.getElementById("uPassGroup").style.display = "none";
+          document.getElementById("uPass").required = false;
+          document.getElementById("uStatusGroup").style.display = "flex";
+          syncRoleScope();
+          SL.openModal("userModal");
+        }));
+
+        tbody.querySelectorAll(".js-pw").forEach((b) => b.addEventListener("click", () => {
+          document.getElementById("rpUserId").value = b.dataset.id;
+          document.getElementById("rpInfo").textContent = `Set a new password for ${b.dataset.email}.`;
+          document.getElementById("rpPassword").value = "";
+          SL.openModal("resetPwModal");
+        }));
+
+        tbody.querySelectorAll(".js-del").forEach((b) => b.addEventListener("click", async () => {
+          if (!confirm(`Delete account ${b.dataset.email}?`)) return;
+          try {
+            await SL.api(`/api/users/${encodeURIComponent(b.dataset.id)}`, { method: "DELETE" });
+            SL.toast(`Deleted ${b.dataset.email}.`, "success");
+            loadUsers();
+          } catch (err) {
+            SL.toast(err.message, "error");
+          }
+        }));
+      }
+    } catch (err) {
+      SL.toast(err.message, "error");
+    }
+  }
+
+  async function loadAudit() {
+    try {
+      const data = await SL.api("/api/audit-logs");
+      const tbody = document.getElementById("auditBody");
+      if (!data.logs.length) {
+        tbody.innerHTML = `<tr><td colspan="5" class="empty-state">No audit events recorded yet.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = data.logs.map((l) => `
+        <tr>
+          <td class="cell-sub tabular" style="white-space:nowrap;">${SL.fmtDate(l.timestamp)}</td>
+          <td>
+            <div class="cell-main">${SL.esc(l.actor_email)}</div>
+            <div class="cell-sub">${SL.esc(l.actor_role)}</div>
+          </td>
+          <td><span class="sku-code">${SL.esc(l.action)}</span></td>
+          <td class="cell-sub">${SL.esc(l.resource_type)}: ${SL.esc(l.resource_id)}</td>
+          <td>${SL.esc(l.details)}</td>
+        </tr>
+      `).join("");
+    } catch (err) {
+      SL.toast(err.message, "error");
+    }
+  }
+
+  const openBtn = document.getElementById("openNewUserBtn");
+  if (openBtn) {
+    openBtn.addEventListener("click", () => {
+      document.getElementById("userModalTitle").textContent = "Provision User";
+      document.getElementById("uEditId").value = "";
+      document.getElementById("userForm").reset();
+      document.getElementById("uEmail").disabled = false;
+      document.getElementById("uPassGroup").style.display = "flex";
+      document.getElementById("uPass").required = true;
+      document.getElementById("uStatusGroup").style.display = "none";
+      syncRoleScope();
+      SL.openModal("userModal");
+    });
+  }
+
+  document.getElementById("userForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const editId = document.getElementById("uEditId").value;
+    const payload = {
+      full_name: document.getElementById("uName").value.trim(),
+      email: document.getElementById("uEmail").value.trim(),
+      role: document.getElementById("uRole").value,
+      assigned_store_id: document.getElementById("uStore").value,
+      status: document.getElementById("uStatus").value,
+    };
+    if (!editId) payload.password = document.getElementById("uPass").value;
+    try {
+      if (editId) {
+        await SL.api(`/api/users/${encodeURIComponent(editId)}`, { method: "PUT", body: JSON.stringify(payload) });
+        SL.toast("User role & scope updated. SNS governance notification logged.", "success");
+      } else {
+        await SL.api("/api/users", { method: "POST", body: JSON.stringify(payload) });
+        SL.toast(`Provisioned ${payload.email} successfully.`, "success");
+      }
+      SL.closeModal("userModal");
+      SL.refreshAlertBadge();
+      loadUsers();
+    } catch (err) {
+      SL.toast(err.message, "error");
+    }
+  });
+
+  document.getElementById("resetPwForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const uid = document.getElementById("rpUserId").value;
+    try {
+      await SL.api(`/api/users/${encodeURIComponent(uid)}/reset-password`, {
+        method: "POST",
+        body: JSON.stringify({ password: document.getElementById("rpPassword").value }),
+      });
+      SL.closeModal("resetPwModal");
+      SL.toast("Password reset successfully.", "success");
+    } catch (err) {
+      SL.toast(err.message, "error");
+    }
+  });
+
+  document.getElementById("refreshAuditBtn").addEventListener("click", loadAudit);
+  loadUsers();
+})();
+</script>
+{% endblock %}

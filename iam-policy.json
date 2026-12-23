@@ -1,0 +1,39 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "StyleLaneDynamoDBLeastPrivilege",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:DescribeTable",
+        "dynamodb:GetItem",
+        "dynamodb:PutItem",
+        "dynamodb:UpdateItem",
+        "dynamodb:DeleteItem",
+        "dynamodb:Scan",
+        "dynamodb:Query",
+        "dynamodb:BatchWriteItem",
+        "dynamodb:BatchGetItem"
+      ],
+      "Resource": [
+        "arn:aws:dynamodb:YOUR_REGION:YOUR_ACCOUNT_ID:table/StyleLane_Users",
+        "arn:aws:dynamodb:YOUR_REGION:YOUR_ACCOUNT_ID:table/StyleLane_Stores",
+        "arn:aws:dynamodb:YOUR_REGION:YOUR_ACCOUNT_ID:table/StyleLane_Products",
+        "arn:aws:dynamodb:YOUR_REGION:YOUR_ACCOUNT_ID:table/StyleLane_Inventory",
+        "arn:aws:dynamodb:YOUR_REGION:YOUR_ACCOUNT_ID:table/StyleLane_Shipments",
+        "arn:aws:dynamodb:YOUR_REGION:YOUR_ACCOUNT_ID:table/StyleLane_Alerts",
+        "arn:aws:dynamodb:YOUR_REGION:YOUR_ACCOUNT_ID:table/StyleLane_AuditLogs",
+        "arn:aws:dynamodb:YOUR_REGION:YOUR_ACCOUNT_ID:table/StyleLane_*/index/*"
+      ]
+    },
+    {
+      "Sid": "StyleLaneSNSPublishAlerts",
+      "Effect": "Allow",
+      "Action": [
+        "sns:Publish",
+        "sns:GetTopicAttributes"
+      ],
+      "Resource": "arn:aws:sns:YOUR_REGION:YOUR_ACCOUNT_ID:StyleLane-Inventory-Alerts"
+    }
+  ]
+}

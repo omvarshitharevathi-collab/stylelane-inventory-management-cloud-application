@@ -1,0 +1,421 @@
+{% extends "base.html" %}
+{% block title %}Shipments{% endblock %}
+{% block page_title %}Shipments &amp; Logistics{% endblock %}
+
+{% block content %}
+<div class="page-intro">
+  <div>
+    <h2 style="margin:0;font-family:var(--font-serif);font-size:24px;font-weight:600;">
+      Restock Shipments &amp; Delivery Tracking
+    </h2>
+    <p>Track warehouse-to-store transfers end-to-end. Marking a shipment Delivered automatically reconciles inventory &amp; triggers SNS confirmation.</p>
+  </div>
+  {% if current_user.role in ['admin', 'regional_manager', 'store_manager'] %}
+  <div class="page-actions">
+    <button class="btn btn-primary" id="openNewShipmentBtn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      Create Shipment
+    </button>
+  </div>
+  {% endif %}
+</div>
+
+<div class="tab-bar" id="statusTabs"></div>
+
+<section class="card">
+  <div class="filter-bar">
+    <div class="search-box">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <input class="input" id="shipSearch" type="search" placeholder="Search shipment ID, tracking #, carrier, or store…">
+    </div>
+    <select class="select filter-select" id="shipStoreFilter">
+      <option value="ALL">All Locations</option>
+      {% for sid, s in stores_lookup.items() %}
+      <option value="{{ sid }}">{{ s.store_name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Shipment / Tracking</th>
+          <th>Route</th>
+          <th>Items</th>
+          <th>Carrier</th>
+          <th>ETA</th>
+          <th>Status</th>
+          <th style="text-align:right;">Actions</th>
+        </tr>
+      </thead>
+      <tbody id="shipmentsBody">
+        <tr><td colspan="7" class="empty-state">Loading shipments…</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- Create Shipment Modal -->
+<div class="modal-backdrop" id="newShipmentModal">
+  <div class="modal-dialog wide">
+    <div class="modal-header">
+      <h3 class="modal-title">Create Restock Shipment</h3>
+      <button class="modal-close" data-close-modal>&times;</button>
+    </div>
+    <form id="newShipmentForm">
+      <div class="modal-body">
+        <div class="form-grid" style="margin-bottom:16px;">
+          <div class="form-group">
+            <label class="form-label" for="shSource">Origin Warehouse / Store</label>
+            <select class="select" id="shSource">
+              {% for sid, s in stores_lookup.items() %}
+              <option value="{{ sid }}" {% if s.store_type == 'Warehouse' %}selected{% endif %}>{{ s.store_name }} ({{ s.store_code }})</option>
+              {% endfor %}
+              <option value="EXTERNAL">External Supplier</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="shDest">Destination Store *</label>
+            <select class="select" id="shDest">
+              {% for sid, s in stores_lookup.items() %}
+                {% if s.store_type != 'Warehouse' %}
+                <option value="{{ sid }}" {% if current_user.assigned_store_id == sid %}selected{% endif %}>{{ s.store_name }} ({{ s.store_code }})</option>
+                {% endif %}
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="shCarrier">Carrier</label>
+            <select class="select" id="shCarrier">
+              {% for c in carriers %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="shEta">Estimated Arrival *</label>
+            <input class="input" type="date" id="shEta" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="shInitStatus">Initial Status</label>
+            <select class="select" id="shInitStatus">
+              <option value="Requested">Requested</option>
+              <option value="In Transit">In Transit (Dispatched)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="shNotes">Dispatch Notes</label>
+            <input class="input" id="shNotes" placeholder="e.g. Seasonal restock batch">
+          </div>
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+          <label class="form-label" style="margin:0;">Shipment Line Items *</label>
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="btn btn-xs btn-secondary" id="autoFillLowBtn">Auto-Fill Low Stock SKUs</button>
+            <button type="button" class="btn btn-xs btn-dark" id="addLineBtn">+ Add Line</button>
+          </div>
+        </div>
+        <div class="line-items-box" id="lineItemsBox"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="shSubmit">Create Shipment &amp; Notify</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Shipment Detail & Lifecycle Modal -->
+<div class="modal-backdrop" id="shipDetailModal">
+  <div class="modal-dialog wide">
+    <div class="modal-header">
+      <div>
+        <h3 class="modal-title" id="sdTitle">Shipment Details</h3>
+        <div class="cell-sub" id="sdTracking"></div>
+      </div>
+      <button class="modal-close" data-close-modal>&times;</button>
+    </div>
+    <div class="modal-body" id="sdBody"></div>
+    <div class="modal-footer" id="sdFooter"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function() {
+  const user = window.APP_USER || {};
+  const canCreate = ["admin", "regional_manager", "store_manager"].includes(user.role);
+  const canDelete = ["admin", "regional_manager"].includes(user.role);
+  let activeStatus = "ALL";
+  let productsCatalog = [];
+  let cachedShipments = [];
+
+  document.getElementById("shEta").value = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
+
+  async function loadCatalog() {
+    const data = await SL.api("/api/products");
+    productsCatalog = data.products || [];
+  }
+
+  function addLineRow(sku = "", qty = 15) {
+    const box = document.getElementById("lineItemsBox");
+    const row = document.createElement("div");
+    row.className = "line-item-row";
+    row.innerHTML = `
+      <select class="select js-line-sku" required>
+        <option value="">Select SKU…</option>
+        ${productsCatalog.map((p) => `<option value="${SL.esc(p.sku)}" ${p.sku === sku ? "selected" : ""}>${SL.esc(p.sku)} — ${SL.esc(p.name)} (${SL.esc(p.size)})</option>`).join("")}
+      </select>
+      <input class="input js-line-qty" type="number" min="1" value="${qty}" required placeholder="Qty">
+      <button type="button" class="btn btn-xs btn-ghost js-rm-line" title="Remove" style="color:var(--crimson);">&times;</button>
+    `;
+    row.querySelector(".js-rm-line").addEventListener("click", () => {
+      if (box.children.length > 1) row.remove();
+    });
+    box.appendChild(row);
+  }
+
+  async function loadShipments() {
+    const p = new URLSearchParams();
+    if (activeStatus !== "ALL") p.set("status", activeStatus);
+    const stFilter = document.getElementById("shipStoreFilter").value;
+    if (stFilter !== "ALL") p.set("store_id", stFilter);
+    const q = document.getElementById("shipSearch").value.trim();
+    if (q) p.set("q", q);
+
+    try {
+      const data = await SL.api(`/api/shipments?${p.toString()}`);
+      cachedShipments = data.shipments;
+      renderTabs(data.counts);
+      renderRows(data.shipments);
+    } catch (err) {
+      SL.toast(err.message, "error");
+    }
+  }
+
+  function renderTabs(counts) {
+    const order = ["ALL", "Requested", "In Transit", "Delayed", "Delivered", "Cancelled"];
+    document.getElementById("statusTabs").innerHTML = order.map((st) => `
+      <button type="button" class="tab-pill ${activeStatus === st ? "active" : ""}" data-status="${st}">
+        ${st === "ALL" ? "All Shipments" : st}
+        <span class="tab-count">${counts[st] ?? 0}</span>
+      </button>
+    `).join("");
+    document.querySelectorAll("#statusTabs .tab-pill").forEach((b) => {
+      b.addEventListener("click", () => {
+        activeStatus = b.dataset.status;
+        loadShipments();
+      });
+    });
+  }
+
+  function renderRows(list) {
+    const tbody = document.getElementById("shipmentsBody");
+    if (!list.length) {
+      tbody.innerHTML = `<tr><td colspan="7" class="empty-state"><h3>No shipments found</h3>Create a restock shipment or adjust your status filter.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = list.map((s) => `
+      <tr>
+        <td>
+          <div class="cell-main">${SL.esc(s.shipment_id)}</div>
+          <div class="cell-sub"><span class="sku-code">${SL.esc(s.tracking_number)}</span></div>
+        </td>
+        <td>
+          <div class="cell-main">${SL.esc(s.source_store_name)} → ${SL.esc(s.destination_store_name)}</div>
+          <div class="cell-sub">By ${SL.esc(s.created_by)}</div>
+        </td>
+        <td class="tabular">
+          <strong>${SL.fmtNum(s.total_units)} units</strong>
+          <div class="cell-sub">${s.item_count} SKU line(s)</div>
+        </td>
+        <td>${SL.esc(s.carrier)}</td>
+        <td class="tabular">${SL.esc(s.eta || "—")}</td>
+        <td><span class="badge badge-${SL.statusClass(s.status)}">${SL.esc(s.status)}</span></td>
+        <td style="text-align:right;white-space:nowrap;">
+          <button class="btn btn-xs btn-secondary js-view" data-id="${SL.esc(s.shipment_id)}">Manage</button>
+          ${canDelete && (s.status === "Requested" || s.status === "Cancelled")
+            ? `<button class="btn btn-xs btn-ghost js-del" style="color:var(--crimson);" data-id="${SL.esc(s.shipment_id)}">Del</button>`
+            : ""}
+        </td>
+      </tr>
+    `).join("");
+
+    tbody.querySelectorAll(".js-view").forEach((b) => b.addEventListener("click", () => openDetail(b.dataset.id)));
+    tbody.querySelectorAll(".js-del").forEach((b) => b.addEventListener("click", async () => {
+      if (!confirm(`Delete shipment ${b.dataset.id}?`)) return;
+      try {
+        await SL.api(`/api/shipments/${encodeURIComponent(b.dataset.id)}`, { method: "DELETE" });
+        SL.toast(`Deleted ${b.dataset.id}.`, "success");
+        loadShipments();
+      } catch (err) {
+        SL.toast(err.message, "error");
+      }
+    }));
+  }
+
+  function openDetail(id) {
+    const s = cachedShipments.find((x) => x.shipment_id === id);
+    if (!s) return;
+    document.getElementById("sdTitle").textContent = s.shipment_id;
+    document.getElementById("sdTracking").textContent = `Tracking: ${s.tracking_number} · Carrier: ${s.carrier}`;
+
+    const steps = ["Requested", "In Transit", "Delivered"];
+    const stepHtml = steps.map((lbl, idx) => {
+      let cls = "";
+      if (s.status === "Cancelled") cls = idx === 0 ? "cancelled" : "";
+      else if (s.status === "Delayed") cls = idx === 0 ? "done" : idx === 1 ? "delayed" : "";
+      else {
+        const curIdx = steps.indexOf(s.status);
+        cls = idx < curIdx ? "done" : idx === curIdx ? (s.status === "Delivered" ? "done" : "current") : "";
+      }
+      return `<div class="step ${cls}"><div class="step-bar"></div><div class="step-label">${lbl}${s.status === "Delayed" && idx === 1 ? " (Delayed)" : ""}</div></div>`;
+    }).join("");
+
+    document.getElementById("sdBody").innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
+        <div><strong>${SL.esc(s.source_store_name)}</strong> → <strong>${SL.esc(s.destination_store_name)}</strong></div>
+        <span class="badge badge-${SL.statusClass(s.status)}">${SL.esc(s.status)}</span>
+      </div>
+      <div class="stepper">${stepHtml}</div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:16px 0;background:var(--surface-subtle);border:1px solid var(--border);border-radius:8px;padding:12px;">
+        <div><div class="cell-sub">ETA</div><strong>${SL.esc(s.eta || "—")}</strong></div>
+        <div><div class="cell-sub">Total Units</div><strong class="tabular">${SL.fmtNum(s.total_units)}</strong></div>
+        <div><div class="cell-sub">Last Updated</div><strong>${SL.fmtDate(s.updated_at)}</strong></div>
+      </div>
+      ${s.notes ? `<div class="alert-banner info" style="margin-bottom:14px;">${SL.esc(s.notes)}</div>` : ""}
+      <h4 style="margin:12px 0 8px;font-size:13px;">Manifest Line Items</h4>
+      <table class="data-table" style="border:1px solid var(--border);border-radius:8px;overflow:hidden;">
+        <thead><tr><th>SKU</th><th>Product</th><th style="text-align:right;">Qty</th></tr></thead>
+        <tbody>
+          ${s.items.map((it) => `<tr><td><span class="sku-code">${SL.esc(it.sku)}</span></td><td>${SL.esc(it.product_name)}</td><td style="text-align:right;" class="tabular"><strong>${it.quantity}</strong></td></tr>`).join("")}
+        </tbody>
+      </table>
+    `;
+
+    const footer = document.getElementById("sdFooter");
+    const canManageStore = user.role === "admin" || user.role === "regional_manager" || user.assigned_store_id === s.destination_store_id;
+    let btns = `<button class="btn btn-secondary" data-close-modal onclick="SL.closeModal('shipDetailModal')">Close</button>`;
+    if (canManageStore && s.status !== "Delivered" && s.status !== "Cancelled") {
+      if (user.role !== "clerk") {
+        if (s.status === "Requested") {
+          btns += `<button class="btn btn-dark js-st" data-next="In Transit">Mark In Transit</button>`;
+        }
+        if (s.status === "Requested" || s.status === "In Transit") {
+          btns += `<button class="btn btn-secondary js-st" style="color:var(--amber);" data-next="Delayed">Report Delay</button>`;
+        }
+        btns += `<button class="btn btn-danger js-st" data-next="Cancelled">Cancel</button>`;
+      }
+      if (s.status === "In Transit" || s.status === "Delayed") {
+        btns += `<button class="btn btn-success js-st" data-next="Delivered">Confirm Delivered (+Restock)</button>`;
+      }
+    }
+    footer.innerHTML = btns;
+
+    footer.querySelectorAll(".js-st").forEach((b) => b.addEventListener("click", async () => {
+      const next = b.dataset.next;
+      if (next === "Delivered" && !confirm(`Confirm delivery of ${s.shipment_id}? This will automatically update store inventory and publish an SNS delivery alert.`)) return;
+      b.disabled = true;
+      try {
+        const res = await SL.api(`/api/shipments/${encodeURIComponent(s.shipment_id)}/status`, {
+          method: "PATCH",
+          body: JSON.stringify({ status: next }),
+        });
+        SL.closeModal("shipDetailModal");
+        let msg = `Shipment ${s.shipment_id} moved to ${next}.`;
+        if (res.reconciled?.length) msg += ` Reconciled ${res.reconciled.length} SKU(s) into store stock!`;
+        if (res.alert) msg += ` SNS alert: ${res.alert.sns_status}.`;
+        SL.toast(msg, "success", 5200);
+        SL.refreshAlertBadge();
+        loadShipments();
+      } catch (err) {
+        SL.toast(err.message, "error");
+        b.disabled = false;
+      }
+    }));
+
+    SL.openModal("shipDetailModal");
+  }
+
+  const openNewBtn = document.getElementById("openNewShipmentBtn");
+  if (openNewBtn) {
+    openNewBtn.addEventListener("click", () => {
+      document.getElementById("lineItemsBox").innerHTML = "";
+      addLineRow();
+      SL.openModal("newShipmentModal");
+    });
+  }
+
+  document.getElementById("addLineBtn").addEventListener("click", () => addLineRow());
+
+  document.getElementById("autoFillLowBtn").addEventListener("click", async () => {
+    const destId = document.getElementById("shDest").value;
+    try {
+      const data = await SL.api(`/api/inventory?store_id=${encodeURIComponent(destId)}`);
+      const low = data.items.filter((i) => i.stock_status !== "healthy");
+      if (!low.length) {
+        SL.toast("No low-stock or out-of-stock SKUs at this destination store.", "info");
+        return;
+      }
+      const box = document.getElementById("lineItemsBox");
+      box.innerHTML = "";
+      low.slice(0, 6).forEach((i) => addLineRow(i.sku, Math.max(10, i.max_level - i.quantity)));
+      SL.toast(`Auto-filled ${Math.min(low.length, 6)} low-stock SKU(s).`, "success");
+    } catch (err) {
+      SL.toast(err.message, "error");
+    }
+  });
+
+  document.getElementById("newShipmentForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const lines = Array.from(document.querySelectorAll("#lineItemsBox .line-item-row")).map((row) => ({
+      sku: row.querySelector(".js-line-sku").value,
+      quantity: Number(row.querySelector(".js-line-qty").value),
+    })).filter((l) => l.sku && l.quantity > 0);
+
+    if (!lines.length) {
+      SL.toast("Add at least one SKU line item.", "warning");
+      return;
+    }
+
+    const btn = document.getElementById("shSubmit");
+    btn.disabled = true;
+    try {
+      const res = await SL.api("/api/shipments", {
+        method: "POST",
+        body: JSON.stringify({
+          source_store_id: document.getElementById("shSource").value,
+          destination_store_id: document.getElementById("shDest").value,
+          carrier: document.getElementById("shCarrier").value,
+          eta: document.getElementById("shEta").value,
+          status: document.getElementById("shInitStatus").value,
+          notes: document.getElementById("shNotes").value.trim(),
+          items: lines,
+        }),
+      });
+      SL.closeModal("newShipmentModal");
+      SL.toast(`Shipment ${res.shipment.shipment_id} created. SNS notification: ${res.alert.sns_status}.`, "success");
+      SL.refreshAlertBadge();
+      loadShipments();
+    } catch (err) {
+      SL.toast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.getElementById("shipStoreFilter").addEventListener("change", loadShipments);
+  document.getElementById("shipSearch").addEventListener("input", SL.debounce(loadShipments, 240));
+
+  loadCatalog().then(() => {
+    if (new URLSearchParams(window.location.search).get("new") === "1" && canCreate) {
+      document.getElementById("lineItemsBox").innerHTML = "";
+      addLineRow();
+      SL.openModal("newShipmentModal");
+    }
+    loadShipments();
+  });
+})();
+</script>
+{% endblock %}

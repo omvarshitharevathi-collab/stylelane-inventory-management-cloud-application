@@ -1,0 +1,528 @@
+{% extends "base.html" %}
+{% block title %}Inventory &amp; SKUs{% endblock %}
+{% block page_title %}Inventory &amp; SKUs{% endblock %}
+
+{% block content %}
+<div class="page-intro">
+  <div>
+    <h2 style="margin:0;font-family:var(--font-serif);font-size:24px;font-weight:600;">
+      Multi-Store Catalog &amp; Stock Levels
+    </h2>
+    <p>Search, adjust counts, edit reorder thresholds, and monitor automated SNS restock triggers across locations.</p>
+  </div>
+  <div class="page-actions">
+    <div style="display:inline-flex;border:1px solid var(--border-strong);border-radius:var(--radius-sm);overflow:hidden;background:var(--surface);">
+      <button type="button" class="btn btn-sm" id="viewTableBtn" style="border-radius:0;background:var(--ink);color:#fff;">Table View</button>
+      <button type="button" class="btn btn-sm" id="viewMatrixBtn" style="border-radius:0;background:transparent;color:var(--ink-soft);">Matrix Grid</button>
+    </div>
+    <button type="button" class="btn btn-secondary" id="exportCsvBtn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      Export CSV
+    </button>
+    {% if current_user.role in ['admin', 'regional_manager'] %}
+    <button type="button" class="btn btn-primary" id="openNewSkuBtn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      Add Product SKU
+    </button>
+    {% endif %}
+  </div>
+</div>
+
+<!-- Mini Summary Strip -->
+<div class="kpi-grid" id="invSummaryStrip" style="margin-bottom:18px;">
+  <div class="kpi-card"><span class="kpi-label">Filtered Records</span><div class="kpi-value" id="sumRecords">—</div></div>
+  <div class="kpi-card sage"><span class="kpi-label">Total Units</span><div class="kpi-value" id="sumUnits">—</div></div>
+  <div class="kpi-card amber"><span class="kpi-label">Low Stock Rows</span><div class="kpi-value" id="sumLow">—</div></div>
+  <div class="kpi-card crimson"><span class="kpi-label">Out of Stock Rows</span><div class="kpi-value" id="sumOut">—</div></div>
+</div>
+
+<section class="card">
+  <div class="filter-bar">
+    <div class="search-box">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <input class="input" id="invSearch" type="search" placeholder="Search SKU, product name, color, aisle…">
+    </div>
+    <select class="select filter-select" id="invStore">
+      <option value="ALL">All Stores</option>
+      {% for sid, s in stores_lookup.items() %}
+      <option value="{{ sid }}">{{ s.store_name }}</option>
+      {% endfor %}
+    </select>
+    <select class="select filter-select" id="invCategory">
+      <option value="ALL">All Categories</option>
+      {% for c in categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+    </select>
+    <select class="select filter-select" id="invStatus">
+      <option value="ALL">All Statuses</option>
+      <option value="out_of_stock">Out of Stock</option>
+      <option value="low_stock">Low Stock</option>
+      <option value="healthy">Healthy</option>
+    </select>
+  </div>
+
+  <!-- Table View -->
+  <div id="tableViewWrap" class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>SKU &amp; Product</th>
+          <th>Store / Aisle</th>
+          <th>Category</th>
+          <th>On Hand</th>
+          <th>Level Bar</th>
+          <th>Retail Value</th>
+          <th>Status</th>
+          <th style="text-align:right;">Actions</th>
+        </tr>
+      </thead>
+      <tbody id="invTableBody">
+        <tr><td colspan="8" class="empty-state">Loading inventory…</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Matrix Grid View -->
+  <div id="matrixViewWrap" class="table-wrap" style="display:none;padding:12px;">
+    <table class="data-table" id="matrixTable"></table>
+  </div>
+</section>
+
+<!-- Adjust Stock Modal -->
+<div class="modal-backdrop" id="adjustModal">
+  <div class="modal-dialog">
+    <div class="modal-header">
+      <h3 class="modal-title">Adjust Stock Level</h3>
+      <button class="modal-close" data-close-modal>&times;</button>
+    </div>
+    <form id="adjustForm">
+      <div class="modal-body">
+        <input type="hidden" id="adjStoreId">
+        <input type="hidden" id="adjSku">
+        <div class="alert-banner info" id="adjContext" style="margin-bottom:14px;"></div>
+        <div class="form-grid">
+          <div class="form-group">
+            <label class="form-label" for="adjMode">Adjustment Type</label>
+            <select class="select" id="adjMode">
+              <option value="restock">Restock (+ Add Units)</option>
+              <option value="sale">Store Sale (− Deduct Units)</option>
+              <option value="damage">Damaged / Shrinkage (− Deduct)</option>
+              <option value="set">Cycle Count (= Set Exact Qty)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="adjAmount">Quantity</label>
+            <input class="input" type="number" id="adjAmount" min="0" value="5" required>
+          </div>
+          <div class="form-group full">
+            <label class="form-label" for="adjReason">Reason / Audit Note</label>
+            <input class="input" type="text" id="adjReason" placeholder="e.g. Weekend POS reconciliation or shelf count">
+          </div>
+        </div>
+        <p class="form-hint" style="margin-top:12px;">
+          If the resulting quantity crosses the reorder threshold (or drops to 0), StyleLane automatically dispatches an Amazon SNS alert (or local simulation in demo mode).
+        </p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="adjSubmit">Save Adjustment</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Threshold Modal -->
+<div class="modal-backdrop" id="thresholdModal">
+  <div class="modal-dialog">
+    <div class="modal-header">
+      <h3 class="modal-title">Edit Stock Thresholds</h3>
+      <button class="modal-close" data-close-modal>&times;</button>
+    </div>
+    <form id="thresholdForm">
+      <div class="modal-body">
+        <input type="hidden" id="thStoreId">
+        <input type="hidden" id="thSku">
+        <div class="alert-banner info" id="thContext" style="margin-bottom:14px;"></div>
+        <div class="form-grid">
+          <div class="form-group">
+            <label class="form-label" for="thReorder">Reorder Alert Level</label>
+            <input class="input" type="number" id="thReorder" min="1" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="thMax">Max Shelf Capacity</label>
+            <input class="input" type="number" id="thMax" min="1" required>
+          </div>
+          <div class="form-group full">
+            <label class="form-label" for="thAisle">Aisle / Rack Location</label>
+            <input class="input" type="text" id="thAisle" placeholder="e.g. B-03">
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal>Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Thresholds</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Add New Product SKU Modal -->
+<div class="modal-backdrop" id="newSkuModal">
+  <div class="modal-dialog wide">
+    <div class="modal-header">
+      <h3 class="modal-title">Add New Product SKU</h3>
+      <button class="modal-close" data-close-modal>&times;</button>
+    </div>
+    <form id="newSkuForm">
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="form-group">
+            <label class="form-label" for="skuCode">SKU Code *</label>
+            <input class="input" id="skuCode" required placeholder="SL-DRS-415">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="skuName">Product Name *</label>
+            <input class="input" id="skuName" required placeholder="Silk Bias Slip Dress">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="skuCategory">Category *</label>
+            <select class="select" id="skuCategory">
+              {% for c in categories %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="skuSeason">Season</label>
+            <select class="select" id="skuSeason">
+              {% for s in seasons %}<option value="{{ s }}">{{ s }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="skuSize">Size</label>
+            <input class="input" id="skuSize" value="M" placeholder="S / M / L / 40">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="skuColor">Color</label>
+            <input class="input" id="skuColor" value="Ivory" placeholder="Ivory / Obsidian / Camel">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="skuCost">Unit Cost (USD) *</label>
+            <input class="input" type="number" step="0.01" min="0" id="skuCost" value="55.00" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="skuPrice">Retail Price (USD) *</label>
+            <input class="input" type="number" step="0.01" min="0" id="skuPrice" value="149.00" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="skuSupplier">Supplier</label>
+            <input class="input" id="skuSupplier" value="Atelier Nord">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="skuInitQty">Initial Store Stock (Each)</label>
+            <input class="input" type="number" min="0" id="skuInitQty" value="15">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="skuReorder">Default Reorder Level</label>
+            <input class="input" type="number" min="1" id="skuReorder" value="10">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="skuMax">Default Max Level</label>
+            <input class="input" type="number" min="5" id="skuMax" value="40">
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="newSkuSubmit">Create SKU Across Network</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function() {
+  const user = window.APP_USER || {};
+  const isAdmin = user.role === "admin";
+  const canThreshold = ["admin", "regional_manager", "store_manager"].includes(user.role);
+  const canAccessStore = (sid) => user.role === "admin" || user.role === "regional_manager" || user.assigned_store_id === "ALL" || user.assigned_store_id === sid;
+
+  const params = new URLSearchParams(window.location.search);
+  const searchEl = document.getElementById("invSearch");
+  const storeEl = document.getElementById("invStore");
+  const catEl = document.getElementById("invCategory");
+  const statusEl = document.getElementById("invStatus");
+  if (params.get("store_id")) storeEl.value = params.get("store_id");
+  if (params.get("status")) statusEl.value = params.get("status");
+
+  let viewMode = "table";
+
+  function buildQuery() {
+    const p = new URLSearchParams();
+    if (storeEl.value !== "ALL") p.set("store_id", storeEl.value);
+    if (catEl.value !== "ALL") p.set("category", catEl.value);
+    if (statusEl.value !== "ALL") p.set("status", statusEl.value);
+    if (searchEl.value.trim()) p.set("q", searchEl.value.trim());
+    return p.toString();
+  }
+
+  async function refresh() {
+    if (viewMode === "table") {
+      await loadTable();
+    } else {
+      await loadMatrix();
+    }
+  }
+
+  async function loadTable() {
+    try {
+      const data = await SL.api(`/api/inventory?${buildQuery()}`);
+      const s = data.summary;
+      document.getElementById("sumRecords").textContent = SL.fmtNum(s.total_records);
+      document.getElementById("sumUnits").textContent = SL.fmtNum(s.total_units);
+      document.getElementById("sumLow").textContent = SL.fmtNum(s.low_stock_count);
+      document.getElementById("sumOut").textContent = SL.fmtNum(s.out_of_stock_count);
+
+      const tbody = document.getElementById("invTableBody");
+      if (!data.items.length) {
+        tbody.innerHTML = `<tr><td colspan="8" class="empty-state"><h3>No matching inventory rows</h3>Try adjusting your search or filter selections.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = data.items.map((r) => {
+        const editable = canAccessStore(r.store_id);
+        const fillColor = r.stock_status === "out_of_stock" ? "crimson" : r.stock_status === "low_stock" ? "amber" : "";
+        return `
+          <tr>
+            <td>
+              <div class="cell-main">${SL.esc(r.product_name)}</div>
+              <div class="cell-sub"><span class="sku-code">${SL.esc(r.sku)}</span> · ${SL.esc(r.color)} · Size ${SL.esc(r.size)}</div>
+            </td>
+            <td>
+              <div class="cell-main">${SL.esc(r.store_name)}</div>
+              <div class="cell-sub">Aisle ${SL.esc(r.aisle_location || "—")} · ${SL.esc(r.region)}</div>
+            </td>
+            <td>${SL.esc(r.category)}</td>
+            <td class="tabular">
+              <strong style="font-size:14.5px;color:${r.quantity === 0 ? 'var(--crimson)' : 'var(--ink)'}">${r.quantity}</strong>
+              <span class="cell-sub">/ min ${r.reorder_level}</span>
+            </td>
+            <td style="min-width:120px;">
+              <div class="progress-track"><div class="progress-fill ${fillColor}" style="width:${r.fill_pct}%"></div></div>
+              <div class="cell-sub tabular" style="margin-top:3px;">${r.fill_pct}% of ${r.max_level} max</div>
+            </td>
+            <td class="tabular">
+              <div class="cell-main">${SL.money(r.retail_value)}</div>
+              <div class="cell-sub">${SL.moneyExact(r.unit_price)} ea</div>
+            </td>
+            <td><span class="badge badge-${SL.esc(r.stock_status)}">${SL.statusLabel(r.stock_status)}</span></td>
+            <td style="text-align:right;white-space:nowrap;">
+              ${editable ? `<button class="btn btn-xs btn-secondary js-adj" data-row='${SL.esc(JSON.stringify(r))}'>Adjust</button>` : `<span class="cell-sub">Read-only</span>`}
+              ${canThreshold && editable ? `<button class="btn btn-xs btn-ghost js-th" data-row='${SL.esc(JSON.stringify(r))}'>Limits</button>` : ""}
+              ${isAdmin ? `<button class="btn btn-xs btn-ghost js-del" style="color:var(--crimson);" data-sku="${SL.esc(r.sku)}" data-name="${SL.esc(r.product_name)}" title="Delete SKU from catalog">Del</button>` : ""}
+            </td>
+          </tr>
+        `;
+      }).join("");
+
+      tbody.querySelectorAll(".js-adj").forEach((b) => b.addEventListener("click", () => openAdjust(JSON.parse(b.dataset.row))));
+      tbody.querySelectorAll(".js-th").forEach((b) => b.addEventListener("click", () => openThreshold(JSON.parse(b.dataset.row))));
+      tbody.querySelectorAll(".js-del").forEach((b) => b.addEventListener("click", async () => {
+        if (!confirm(`Delete SKU ${b.dataset.sku} (${b.dataset.name}) across ALL stores? This cannot be undone.`)) return;
+        try {
+          await SL.api(`/api/products/${encodeURIComponent(b.dataset.sku)}`, { method: "DELETE" });
+          SL.toast(`Deleted SKU ${b.dataset.sku}.`, "success");
+          refresh();
+        } catch (err) {
+          SL.toast(err.message, "error");
+        }
+      }));
+    } catch (err) {
+      SL.toast(err.message, "error");
+    }
+  }
+
+  async function loadMatrix() {
+    try {
+      const p = new URLSearchParams();
+      if (catEl.value !== "ALL") p.set("category", catEl.value);
+      if (searchEl.value.trim()) p.set("q", searchEl.value.trim());
+      const data = await SL.api(`/api/inventory/matrix?${p.toString()}`);
+
+      const tbl = document.getElementById("matrixTable");
+      if (!data.products.length) {
+        tbl.innerHTML = `<tr><td class="empty-state">No SKUs match the current filters.</td></tr>`;
+        return;
+      }
+
+      const head = `<thead><tr><th style="min-width:220px;">Product / SKU</th>` +
+        data.stores.map((s) => `<th style="text-align:center;">${SL.esc(s.store_code)}<div class="cell-sub" style="text-transform:none;letter-spacing:0;">${SL.esc(s.store_name)}</div></th>`).join("") +
+        `</tr></thead>`;
+
+      const body = `<tbody>` + data.products.map((pr) => {
+        return `<tr><td><div class="cell-main">${SL.esc(pr.name)}</div><div class="cell-sub"><span class="sku-code">${SL.esc(pr.sku)}</span> · ${SL.esc(pr.category)}</div></td>` +
+          data.stores.map((st) => {
+            const cell = data.cells[`${st.store_id}::${pr.sku}`] || { quantity: 0, reorder_level: 10, max_level: 30, status: "out_of_stock" };
+            const rowPayload = JSON.stringify({
+              store_id: st.store_id, store_name: st.store_name, sku: pr.sku,
+              product_name: pr.name, quantity: cell.quantity, reorder_level: cell.reorder_level, max_level: cell.max_level
+            });
+            return `<td><div class="matrix-cell ${cell.status} js-mcell" data-row='${SL.esc(rowPayload)}'><div class="matrix-qty">${cell.quantity}</div><div class="matrix-sub">min ${cell.reorder_level}</div></div></td>`;
+          }).join("") + `</tr>`;
+      }).join("") + `</tbody>`;
+
+      tbl.innerHTML = head + body;
+      tbl.querySelectorAll(".js-mcell").forEach((el) => {
+        el.addEventListener("click", () => {
+          const r = JSON.parse(el.dataset.row);
+          if (!canAccessStore(r.store_id)) {
+            SL.toast(`Read-only: Your role is scoped to ${user.assigned_store_id}.`, "warning");
+            return;
+          }
+          openAdjust(r);
+        });
+      });
+    } catch (err) {
+      SL.toast(err.message, "error");
+    }
+  }
+
+  function openAdjust(r) {
+    document.getElementById("adjStoreId").value = r.store_id;
+    document.getElementById("adjSku").value = r.sku;
+    document.getElementById("adjContext").textContent = `${r.product_name} (${r.sku}) at ${r.store_name} — Current on hand: ${r.quantity} units (reorder level: ${r.reorder_level}).`;
+    document.getElementById("adjAmount").value = 5;
+    document.getElementById("adjReason").value = "";
+    SL.openModal("adjustModal");
+  }
+
+  function openThreshold(r) {
+    document.getElementById("thStoreId").value = r.store_id;
+    document.getElementById("thSku").value = r.sku;
+    document.getElementById("thContext").textContent = `${r.product_name} (${r.sku}) at ${r.store_name}`;
+    document.getElementById("thReorder").value = r.reorder_level;
+    document.getElementById("thMax").value = r.max_level;
+    document.getElementById("thAisle").value = r.aisle_location || "";
+    SL.openModal("thresholdModal");
+  }
+
+  document.getElementById("adjustForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById("adjSubmit");
+    btn.disabled = true;
+    try {
+      const payload = {
+        store_id: document.getElementById("adjStoreId").value,
+        sku: document.getElementById("adjSku").value,
+        mode: document.getElementById("adjMode").value,
+        amount: Number(document.getElementById("adjAmount").value),
+        reason: document.getElementById("adjReason").value.trim(),
+      };
+      const res = await SL.api("/api/inventory/adjust", { method: "POST", body: JSON.stringify(payload) });
+      SL.closeModal("adjustModal");
+      let msg = `Stock updated: ${res.inventory.prev_quantity} → ${res.inventory.quantity} units.`;
+      let toastType = "success";
+      if (res.alert_triggered) {
+        msg += ` SNS alert triggered (${res.alert_triggered.event_type} · ${res.alert_triggered.sns_status}).`;
+        toastType = res.alert_triggered.severity === "critical" ? "warning" : "success";
+      }
+      SL.toast(msg, toastType, 5500);
+      SL.refreshAlertBadge();
+      refresh();
+    } catch (err) {
+      SL.toast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.getElementById("thresholdForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const payload = {
+        store_id: document.getElementById("thStoreId").value,
+        sku: document.getElementById("thSku").value,
+        reorder_level: Number(document.getElementById("thReorder").value),
+        max_level: Number(document.getElementById("thMax").value),
+        aisle_location: document.getElementById("thAisle").value.trim(),
+      };
+      const res = await SL.api("/api/inventory/threshold", { method: "PUT", body: JSON.stringify(payload) });
+      SL.closeModal("thresholdModal");
+      SL.toast(
+        res.alert_triggered
+          ? `Thresholds saved. Stock is below new reorder level — SNS alert triggered!`
+          : "Thresholds updated successfully.",
+        res.alert_triggered ? "warning" : "success"
+      );
+      SL.refreshAlertBadge();
+      refresh();
+    } catch (err) {
+      SL.toast(err.message, "error");
+    }
+  });
+
+  const openSkuBtn = document.getElementById("openNewSkuBtn");
+  if (openSkuBtn) openSkuBtn.addEventListener("click", () => SL.openModal("newSkuModal"));
+
+  document.getElementById("newSkuForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById("newSkuSubmit");
+    btn.disabled = true;
+    try {
+      const payload = {
+        sku: document.getElementById("skuCode").value.trim().toUpperCase(),
+        name: document.getElementById("skuName").value.trim(),
+        category: document.getElementById("skuCategory").value,
+        season: document.getElementById("skuSeason").value,
+        size: document.getElementById("skuSize").value.trim(),
+        color: document.getElementById("skuColor").value.trim(),
+        unit_cost: Number(document.getElementById("skuCost").value),
+        unit_price: Number(document.getElementById("skuPrice").value),
+        supplier: document.getElementById("skuSupplier").value.trim(),
+        initial_qty: Number(document.getElementById("skuInitQty").value),
+        reorder_level: Number(document.getElementById("skuReorder").value),
+        max_level: Number(document.getElementById("skuMax").value),
+      };
+      await SL.api("/api/products", { method: "POST", body: JSON.stringify(payload) });
+      SL.closeModal("newSkuModal");
+      document.getElementById("newSkuForm").reset();
+      SL.toast(`Created SKU ${payload.sku} across all stores.`, "success");
+      refresh();
+    } catch (err) {
+      SL.toast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.getElementById("viewTableBtn").addEventListener("click", () => {
+    viewMode = "table";
+    document.getElementById("tableViewWrap").style.display = "block";
+    document.getElementById("matrixViewWrap").style.display = "none";
+    document.getElementById("viewTableBtn").style.background = "var(--ink)";
+    document.getElementById("viewTableBtn").style.color = "#fff";
+    document.getElementById("viewMatrixBtn").style.background = "transparent";
+    document.getElementById("viewMatrixBtn").style.color = "var(--ink-soft)";
+    refresh();
+  });
+
+  document.getElementById("viewMatrixBtn").addEventListener("click", () => {
+    viewMode = "matrix";
+    document.getElementById("tableViewWrap").style.display = "none";
+    document.getElementById("matrixViewWrap").style.display = "block";
+    document.getElementById("viewMatrixBtn").style.background = "var(--ink)";
+    document.getElementById("viewMatrixBtn").style.color = "#fff";
+    document.getElementById("viewTableBtn").style.background = "transparent";
+    document.getElementById("viewTableBtn").style.color = "var(--ink-soft)";
+    refresh();
+  });
+
+  document.getElementById("exportCsvBtn").addEventListener("click", () => {
+    window.location.href = `/api/inventory/export?${buildQuery()}`;
+  });
+
+  [storeEl, catEl, statusEl].forEach((el) => el.addEventListener("change", refresh));
+  searchEl.addEventListener("input", SL.debounce(refresh, 240));
+  refresh();
+})();
+</script>
+{% endblock %}
