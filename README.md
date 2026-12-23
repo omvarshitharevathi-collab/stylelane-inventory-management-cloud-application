@@ -1,0 +1,1 @@
+# stylelane-inventory-management-cloud-application
